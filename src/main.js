@@ -7,9 +7,13 @@ import { createProfile } from './profile.js';
 import {
   MAX_TILES,
   clearSavedAreas,
+  deleteArea,
   downloadArea,
+  getKeepDays,
   getSavedAreas,
   planDownload,
+  pruneExpiredAreas,
+  setKeepDays,
   storageSummary,
 } from './offline.js';
 
@@ -23,17 +27,54 @@ const $ = (id) => document.getElementById(id);
 const TOPO_URL = 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png';
 const TRAILS_URL = 'https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png';
 const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const ignWmts = (service, layer) =>
+  `https://www.ign.es/wmts/${service}?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}` +
+  '&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg';
+const IGN_ATTR = '&copy; <a href="https://www.ign.es">Instituto Geográfico Nacional</a> (CC-BY 4.0)';
 
-const topo = L.tileLayer(TOPO_URL, {
-  subdomains: 'abc',
-  maxNativeZoom: 17,
-  maxZoom: 18,
-  attribution: `${OSM_ATTR}, SRTM | Style: &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)`,
-});
-const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19,
-  attribution: OSM_ATTR,
-});
+// offline: whether "Save visible area" may download this layer (OSM's tile policy forbids it).
+const BASE_DEFS = [
+  {
+    name: 'OpenTopoMap',
+    url: TOPO_URL,
+    offline: true,
+    options: {
+      subdomains: 'abc',
+      maxNativeZoom: 17,
+      attribution: `${OSM_ATTR}, SRTM | Style: &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)`,
+    },
+  },
+  {
+    name: 'IGN España – Topo (MTN)',
+    url: ignWmts('mapa-raster', 'MTN'),
+    offline: true,
+    options: { minZoom: 6, maxNativeZoom: 17, attribution: IGN_ATTR },
+  },
+  {
+    name: 'IGN España – Aerial (PNOA)',
+    url: ignWmts('pnoa-ma', 'OI.OrthoimageCoverage'),
+    offline: true,
+    options: { minZoom: 6, maxNativeZoom: 18, attribution: `PNOA ${IGN_ATTR}` },
+  },
+  {
+    name: 'CyclOSM',
+    url: 'https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png',
+    offline: true,
+    options: {
+      subdomains: 'abc',
+      maxNativeZoom: 18,
+      attribution: `${OSM_ATTR} | Style: <a href="https://www.cyclosm.org">CyclOSM</a>, hosted by OSM France`,
+    },
+  },
+  {
+    name: 'OpenStreetMap',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    offline: false,
+    options: { attribution: OSM_ATTR },
+  },
+];
+for (const d of BASE_DEFS) d.layer = L.tileLayer(d.url, { maxZoom: 18, ...d.options });
+
 const trails = L.tileLayer(TRAILS_URL, {
   maxNativeZoom: 17,
   maxZoom: 18,
@@ -68,18 +109,19 @@ const map = L.map('map', {
 L.control.zoom({ position: 'topleft' }).addTo(map);
 L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
 
-const baseLayers = { OpenTopoMap: topo, OpenStreetMap: osm };
-(savedLayers.base === 'OpenStreetMap' ? osm : topo).addTo(map);
+const baseLayers = Object.fromEntries(BASE_DEFS.map((d) => [d.name, d.layer]));
+(BASE_DEFS.find((d) => d.name === savedLayers.base) || BASE_DEFS[0]).layer.addTo(map);
 if (savedLayers.trails !== false) trails.addTo(map);
 L.control
   .layers(baseLayers, { 'Hiking trails': trails, 'Saved offline areas': savedAreasLayer }, { position: 'topright' })
   .addTo(map);
 
+function currentBase() {
+  return BASE_DEFS.find((d) => map.hasLayer(d.layer)) || BASE_DEFS[0];
+}
+
 function persistLayers() {
-  localStorage.setItem(
-    LAYERS_KEY,
-    JSON.stringify({ base: map.hasLayer(osm) ? 'OpenStreetMap' : 'OpenTopoMap', trails: map.hasLayer(trails) }),
-  );
+  localStorage.setItem(LAYERS_KEY, JSON.stringify({ base: currentBase().name, trails: map.hasLayer(trails) }));
 }
 map.on('baselayerchange overlayadd overlayremove', persistLayers);
 map.on('moveend', () => {
@@ -325,8 +367,15 @@ function boundsObj() {
   return { north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest() };
 }
 
+/** Base layer used for saved areas: the visible one, unless its tile policy forbids offline use. */
+function offlineBase() {
+  const base = currentBase();
+  return base.offline ? base : BASE_DEFS[0];
+}
+
 function selectedTemplates() {
-  return $('offline-trails').checked ? [TOPO_URL, TRAILS_URL] : [TOPO_URL];
+  const base = offlineBase().url;
+  return $('offline-trails').checked ? [base, TRAILS_URL] : [base];
 }
 
 function drawSavedAreas() {
@@ -346,16 +395,55 @@ function fmtMB(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(0)} MB`;
 }
 
+function renderAreaList() {
+  const list = $('offline-areas');
+  list.replaceChildren();
+  const keep = getKeepDays();
+  for (const a of getSavedAreas()) {
+    const li = document.createElement('li');
+    const text = document.createElement('span');
+    const date = new Date(a.savedAt).toLocaleDateString();
+    const left = keep ? Math.max(0, Math.ceil(keep - (Date.now() - a.savedAt) / 86400000)) : null;
+    text.textContent = `${a.label || 'Area'} · ${date}${left !== null ? ` · ${left} day(s) left` : ''}`;
+    const show = document.createElement('button');
+    show.type = 'button';
+    show.textContent = 'Show';
+    show.style.color = '#2f6b3a';
+    show.addEventListener('click', () => {
+      dlg.close();
+      savedAreasLayer.addTo(map);
+      map.fitBounds([
+        [a.south, a.west],
+        [a.north, a.east],
+      ]);
+    });
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.textContent = 'Delete';
+    del.addEventListener('click', async () => {
+      await deleteArea(a);
+      drawSavedAreas();
+      refreshOfflineDialog();
+    });
+    li.append(text, show, del);
+    list.append(li);
+  }
+}
+
 async function refreshOfflineDialog() {
   const plan = planDownload(boundsObj(), map.getZoom(), selectedTemplates());
   const tooMany = plan.total > MAX_TILES;
+  const base = offlineBase();
+  const note = base === currentBase() ? '' : ` (${currentBase().name} can't be saved offline, so ${base.name} is used.)`;
   $('offline-plan').textContent = tooMany
     ? `This area needs ${plan.total} tiles (zoom ${plan.minZ}–${plan.maxZ}). The limit is ${MAX_TILES}: zoom in to a smaller area.`
-    : `Saves map tiles${$('offline-trails').checked ? ' and the trails overlay' : ''} for the visible area, zoom ${plan.minZ}–${plan.maxZ}: ${plan.total} tiles (≈${Math.max(1, Math.round((plan.total * 25) / 1024))} MB). The OpenTopoMap base map is always used.`;
+    : `Saves ${base.name}${$('offline-trails').checked ? ' and the trails overlay' : ''} for the visible area, zoom ${plan.minZ}–${plan.maxZ}: ${plan.total} tiles (≈${Math.max(1, Math.round((plan.total * 25) / 1024))} MB).${note}`;
   $('offline-save').disabled = tooMany || !!abortCtrl;
+  $('offline-keep').value = String(getKeepDays());
+  renderAreaList();
   const s = await storageSummary();
   $('offline-storage').textContent =
-    `Saved tiles: ${s.tiles} · ${getSavedAreas().length} area(s)` +
+    `${getSavedAreas().length} saved area(s)` +
     (s.usage !== null ? ` · Storage used: ${fmtMB(s.usage)}${s.quota ? ` of ${fmtMB(s.quota)}` : ''}` : '');
 }
 
@@ -368,6 +456,15 @@ $('offline-btn').addEventListener('click', () => {
   dlg.showModal();
 });
 $('offline-trails').addEventListener('change', refreshOfflineDialog);
+$('offline-keep').addEventListener('change', async (e) => {
+  setKeepDays(Number(e.target.value));
+  const n = await pruneExpiredAreas();
+  if (n) {
+    drawSavedAreas();
+    $('offline-status').textContent = `Deleted ${n} expired area(s).`;
+  }
+  refreshOfflineDialog();
+});
 
 $('offline-save').addEventListener('click', async () => {
   if (!navigator.onLine) {
@@ -394,6 +491,7 @@ $('offline-save').addEventListener('click', async () => {
         $('offline-status').textContent = `Downloading ${d + f} / ${total}${f ? ` (${f} failed)` : ''}…`;
       },
       abortCtrl.signal,
+      offlineBase().name,
     );
     $('offline-status').textContent = failed
       ? `Saved ${done} tiles, ${failed} failed. Try again to retry the missing ones.`
@@ -418,6 +516,12 @@ $('offline-clear').addEventListener('click', async () => {
 });
 
 drawSavedAreas();
+pruneExpiredAreas().then((n) => {
+  if (n) {
+    drawSavedAreas();
+    toast(`Deleted ${n} expired offline area(s).`);
+  }
+});
 
 // ---------- Install hint ----------
 

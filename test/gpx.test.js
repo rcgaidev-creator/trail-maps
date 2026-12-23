@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { computeStats, elevationGainLoss, haversine, parseGpx } from '../src/gpx.js';
-import { countTiles, tileKey, tilesForBounds } from '../src/tiles.js';
-import { zoomRange } from '../src/offline.js';
+import { countTiles, fillTemplate, isTileUrl, tileKey, tilesForBounds } from '../src/tiles.js';
+import { expiredAreas, zoomRange } from '../src/offline.js';
 
 const GPX = `<?xml version="1.0"?>
 <gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
@@ -90,5 +90,26 @@ describe('tiles', () => {
     expect(zoomRange(12)).toEqual({ minZ: 12, maxZ: 15 });
     expect(zoomRange(16.4)).toEqual({ minZ: 16, maxZ: 17 });
     expect(zoomRange(18)).toEqual({ minZ: 17, maxZ: 17 });
+  });
+});
+
+describe('new tile layers', () => {
+  it('fills WMTS query templates and recognises IGN and CyclOSM hosts', () => {
+    const url = fillTemplate('https://www.ign.es/wmts/mapa-raster?TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', { x: 4110, y: 3020, z: 13 });
+    expect(url).toBe('https://www.ign.es/wmts/mapa-raster?TILEMATRIX=13&TILEROW=3020&TILECOL=4110');
+    expect(isTileUrl(url)).toBe(true);
+    expect(tileKey('https://b.tile-cyclosm.openstreetmap.fr/cyclosm/1/0/0.png')).toBe('https://tile-cyclosm.openstreetmap.fr/cyclosm/1/0/0.png');
+  });
+});
+
+describe('expiredAreas', () => {
+  const day = 86400000;
+  const now = 100 * day;
+  const areas = [{ savedAt: now - 2 * day }, { savedAt: now - 10 * day }];
+  it('returns areas older than the keep period', () => {
+    expect(expiredAreas(areas, 7, now)).toEqual([areas[1]]);
+  });
+  it('keeps everything when set to never (0)', () => {
+    expect(expiredAreas(areas, 0, now)).toEqual([]);
   });
 });

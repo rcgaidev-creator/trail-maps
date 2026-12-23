@@ -2,24 +2,38 @@
 import { precacheAndRoute, cleanupOutdatedCaches } from 'workbox-precaching';
 import { clientsClaim } from 'workbox-core';
 import { CacheExpiration } from 'workbox-expiration';
-import { isTileUrl, tileKey, SAVED_CACHE, BROWSE_CACHE } from './tiles.js';
+import { isTileUrl, tileKey, SAVED_CACHE, SAVED_PREFIX, BROWSE_CACHE } from './tiles.js';
 
 self.skipWaiting();
 clientsClaim();
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);
 
-// Tiles viewed while browsing: roughly 200 MB at ~25 KB per tile.
+// Tiles viewed while browsing are a short-lived cache: deleted when unused for 7 days,
+// and at most ~2000 tiles (~50 MB at ~25 KB per tile). Saved offline areas are separate.
 const expiration = new CacheExpiration(BROWSE_CACHE, {
-  maxEntries: 8000,
-  maxAgeSeconds: 60 * 60 * 24 * 90,
+  maxEntries: 2000,
+  maxAgeSeconds: 60 * 60 * 24 * 7,
   purgeOnQuotaError: true,
 });
 let putsSinceExpire = 0;
 
+// The service worker is restarted often, so this runs the clean-up regularly.
+expiration.expireEntries().catch(() => {});
+self.addEventListener('activate', (event) => event.waitUntil(expiration.expireEntries().catch(() => {})));
+
+async function matchSaved(key) {
+  for (const name of await caches.keys()) {
+    if (name !== SAVED_CACHE && !name.startsWith(SAVED_PREFIX)) continue;
+    const hit = await caches.match(key, { cacheName: name });
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
 async function handleTile(request) {
   const key = tileKey(request.url);
-  const saved = await caches.match(key, { cacheName: SAVED_CACHE });
+  const saved = await matchSaved(key);
   if (saved) return saved;
 
   const cache = await caches.open(BROWSE_CACHE);

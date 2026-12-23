@@ -178,6 +178,38 @@ dialog h2 {
   font-size: 14px;
 }
 
+.check select {
+  font: inherit;
+  padding: 2px 4px;
+}
+
+.area-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  font-size: 14px;
+}
+
+.area-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-top: 1px solid #eee;
+}
+
+.area-list li span {
+  flex: 1;
+}
+
+.area-list button {
+  border: none;
+  background: none;
+  color: #b3261e;
+  font-size: 13px;
+  cursor: pointer;
+}
+
 progress {
   width: 100%;
   margin-top: 10px;

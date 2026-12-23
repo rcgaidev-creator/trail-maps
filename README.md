@@ -6,7 +6,7 @@ Mountain trail map that runs on your phone straight from a link. You don't need 
 
 ## Features
 
-- Topographic base map ([OpenTopoMap](https://opentopomap.org)) with an optional hiking trails overlay ([Waymarked Trails](https://hiking.waymarkedtrails.org)). OpenStreetMap is available as an alternative base map.
+- Free base maps, no API keys: [OpenTopoMap](https://opentopomap.org), [IGN España](https://www.ign.es) topo (MTN) and aerial (PNOA), [CyclOSM](https://www.cyclosm.org) and OpenStreetMap. Optional hiking trails overlay ([Waymarked Trails](https://hiking.waymarkedtrails.org)).
 - Open a `.gpx` file from your device. It shows the track, start/finish and waypoints. GPX files never leave the device.
 - Track stats: distance, ascent/descent, min/max elevation, duration and moving time (when the GPX has timestamps).
 - Elevation profile: touch the chart to see that point on the map.
@@ -51,4 +51,4 @@ Every push to `main` runs `.github/workflows/deploy.yml`, which tests, builds an
 
 ## Tile usage
 
-This app uses free community tile servers. Please respect their usage policies: OpenTopoMap and Waymarked Trails are for light personal use. Offline downloads are deliberately small and throttled, and OpenStreetMap tiles are never bulk-downloaded.
+This app uses free tile servers. Please respect their usage policies: OpenTopoMap, CyclOSM and Waymarked Trails are community servers for light personal use; IGN España data is CC-BY 4.0. Offline downloads are deliberately small and throttled, and OpenStreetMap tiles are never bulk-downloaded.

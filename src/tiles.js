@@ -1,8 +1,15 @@
 // Tile math and cache helpers shared by the page and the service worker.
 
-export const TILE_HOSTS = ['tile.opentopomap.org', 'tile.openstreetmap.org', 'tile.waymarkedtrails.org'];
+export const TILE_HOSTS = [
+  'tile.opentopomap.org',
+  'tile.openstreetmap.org',
+  'tile.waymarkedtrails.org',
+  'tile-cyclosm.openstreetmap.fr',
+  'www.ign.es',
+];
 
 export const SAVED_CACHE = 'saved-tiles';
+export const SAVED_PREFIX = 'saved-tiles:';
 export const BROWSE_CACHE = 'tiles';
 
 export function isTileUrl(url) {
