@@ -311,6 +311,11 @@ body.is-recording .toast {
   cursor: pointer;
 }
 
+.rec-bar button#rec-screen.off {
+  opacity: 0.4;
+  text-decoration: line-through;
+}
+
 .rec-bar button.danger {
   background: #d32f2f;
   color: #fff;

@@ -377,6 +377,10 @@ let rec = loadRecording(); // {name, state, segments, elapsed, resumedAt, downlo
 let recWatch = null;
 let activeLines = [];
 let wakeLock = null;
+const SAVE_EVERY = 30000;
+let lastSave = 0;
+const SCREEN_KEY = 'trail-maps:rec-screen-on';
+let screenOn = localStorage.getItem(SCREEN_KEY) !== '0';
 
 function addSegLines(seg) {
   const ll = seg.map((p) => [p.lat, p.lon]);
@@ -410,10 +414,10 @@ function updateRecUi() {
   $('rec-info').textContent =
     `${formatDistance(s.distance)} · ${formatDuration(elapsed())}` + (s.gain !== null ? ` · ↑${Math.round(s.gain)} m` : '');
 }
-setInterval(() => rec?.state === 'recording' && updateRecUi(), 10000);
+setInterval(() => rec?.state === 'recording' && document.visibilityState === 'visible' && updateRecUi(), 10000);
 
 async function keepAwake(on) {
-  if (!on) {
+  if (!on || !screenOn) {
     wakeLock?.release();
     wakeLock = null;
   } else if (!wakeLock && 'wakeLock' in navigator) {
@@ -437,9 +441,39 @@ function onFix(pos) {
   if (!shouldAddPoint(seg[seg.length - 1], p, accuracy)) return;
   seg.push(p);
   for (const l of activeLines) l.addLatLng([p.lat, p.lon]);
-  saveRecording(rec);
-  updateRecUi();
+  // Rewriting the whole track on every fix is wasteful; at most 30 s of points can be lost on a crash.
+  if (Date.now() - lastSave > SAVE_EVERY) persistRec();
 }
+
+function persistRec() {
+  saveRecording(rec);
+  lastSave = Date.now();
+}
+
+addEventListener('pagehide', () => rec?.state === 'recording' && persistRec());
+document.addEventListener('visibilitychange', () => {
+  if (rec?.state !== 'recording') return;
+  if (document.visibilityState === 'hidden') persistRec();
+  else updateRecUi();
+});
+
+function setScreenOn(on) {
+  screenOn = on;
+  localStorage.setItem(SCREEN_KEY, on ? '1' : '0');
+  $('rec-screen').classList.toggle('off', !on);
+  $('rec-screen').title = on ? 'Screen stays on (tap to allow screen lock)' : 'Screen may lock (tap to keep it on)';
+  if (rec?.state === 'recording') keepAwake(on);
+}
+$('rec-screen').addEventListener('click', () => {
+  setScreenOn(!screenOn);
+  toast(
+    screenOn
+      ? 'Screen stays on: continuous track, uses more battery.'
+      : 'Screen may lock: saves battery, but GPS pauses while locked and the gap is joined with a straight line.',
+    6000,
+  );
+});
+$('rec-screen').classList.toggle('off', !screenOn);
 
 function watchRec(on) {
   if (recWatch !== null) navigator.geolocation.clearWatch(recWatch);
@@ -472,7 +506,12 @@ function startRec() {
   drawRecording();
   watchRec(true);
   updateRecUi();
-  toast('Recording started. Keep the app open: the screen stays on. Locking the phone or switching apps pauses GPS.', 6000);
+  toast(
+    screenOn
+      ? 'Recording started. Keep the app open: the screen stays on. Locking the phone or switching apps pauses GPS.'
+      : 'Recording started. Screen lock allowed: GPS pauses while the phone is locked.',
+    6000,
+  );
 }
 
 function pauseRec() {

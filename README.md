@@ -11,9 +11,9 @@ Mountain trail map that runs on your phone straight from a link. You don't need 
 - Track stats: distance, ascent/descent, min/max elevation, duration and moving time (when the GPX has timestamps).
 - Elevation profile: touch the chart to see that point on the map.
 - GPS location: tap once to show and follow, tap again while following to stop. Dragging the map stops following.
-- Record a track: tap the red record button. A bar at the top shows distance, time and ascent with **Pause/Resume** and **Stop**. When you stop, name the track and **Download GPX** (or **Share** it). Points are saved as you go, so a reload or crash doesn't lose the track (it comes back paused).
+- Record a track: tap the red record button. A bar at the top shows distance, time and ascent with **Pause/Resume** and **Stop**. When you stop, name the track and **Download GPX** (or **Share** it). The track is saved every 30 s and whenever the app goes to the background, so a reload or crash loses at most 30 s (it comes back paused).
   - Fixes worse than 30 m accuracy, or less than 5 m from the last point, are skipped.
-  - The screen stays on while recording. Unlike native apps (e.g. OruxMaps), a web app gets no GPS while the phone is locked or another app is in front, so keep Trail Maps open.
+  - The screen stays on while recording (☀ in the bar). Unlike native apps (e.g. OruxMaps), a web app gets no GPS while the phone is locked or another app is in front, so keep Trail Maps open. To save battery, tap ☀ to allow the screen to lock: GPS pauses while locked and the gap is joined with a straight line when you unlock.
   - Elevation is the phone's GPS altitude, which is less precise than a barometer.
 - Offline:
   - The app works without signal after the first visit.
