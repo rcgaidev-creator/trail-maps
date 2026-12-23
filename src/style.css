@@ -246,6 +246,90 @@ button {
   opacity: 0.5;
 }
 
+.fab.recording {
+  background: #d32f2f;
+  color: #fff;
+}
+
+.fab.recording .rec-core {
+  fill: #fff;
+}
+
+body.is-recording .toast {
+  top: calc(64px + var(--safe-top));
+}
+
+.rec-bar {
+  position: fixed;
+  left: 50%;
+  top: calc(12px + var(--safe-top));
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg);
+  border-radius: 24px;
+  padding: 6px 6px 6px 12px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  font-size: 14px;
+  white-space: nowrap;
+  max-width: calc(100vw - 120px);
+}
+
+.rec-bar span#rec-info {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rec-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #d32f2f;
+  animation: rec-blink 1.2s infinite;
+}
+
+.rec-bar.paused .rec-dot {
+  background: #999;
+  animation: none;
+}
+
+@keyframes rec-blink {
+  50% {
+    opacity: 0.2;
+  }
+}
+
+.rec-bar button {
+  flex: none;
+  border: none;
+  border-radius: 16px;
+  padding: 6px 10px;
+  background: #eee;
+  cursor: pointer;
+}
+
+.rec-bar button.danger {
+  background: #d32f2f;
+  color: #fff;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.field input {
+  font: inherit;
+  padding: 8px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+}
+
 .toast {
   position: fixed;
   left: 50%;

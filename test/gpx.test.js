@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { computeStats, elevationGainLoss, haversine, parseGpx } from '../src/gpx.js';
 import { countTiles, fillTemplate, isTileUrl, tileKey, tilesForBounds } from '../src/tiles.js';
 import { expiredAreas, zoomRange } from '../src/offline.js';
+import { fileName, shouldAddPoint, toGpx } from '../src/recorder.js';
 
 const GPX = `<?xml version="1.0"?>
 <gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
@@ -111,5 +112,34 @@ describe('expiredAreas', () => {
   });
   it('keeps everything when set to never (0)', () => {
     expect(expiredAreas(areas, 0, now)).toEqual([]);
+  });
+});
+describe('track recording', () => {
+  const a = { lat: 42.6, lon: 0.6 };
+  const near = { lat: 42.60002, lon: 0.6 }; // ~2 m
+  const far = { lat: 42.6001, lon: 0.6 }; // ~11 m
+  it('filters inaccurate and too-close fixes', () => {
+    expect(shouldAddPoint(null, a, 10)).toBe(true);
+    expect(shouldAddPoint(null, a, 50)).toBe(false);
+    expect(shouldAddPoint(a, near, 5)).toBe(false);
+    expect(shouldAddPoint(a, far, 5)).toBe(true);
+    expect(shouldAddPoint(a, far, 28)).toBe(false); // must move at least half the accuracy
+  });
+  it('exports GPX that parses back with segments, elevation and time', () => {
+    const t = Date.parse('2026-12-23T10:00:00Z');
+    const rec = {
+      name: 'Pic <test> & co',
+      segments: [
+        [{ ...a, ele: 1000, time: t }, { ...far, ele: null, time: t + 60000 }],
+        [{ lat: 42.61, lon: 0.61, ele: 1010.25, time: null }],
+      ],
+    };
+    const gpx = parseGpx(toGpx(rec));
+    expect(gpx.name).toBe('Pic <test> & co');
+    expect(gpx.segments.map((s) => s.length)).toEqual([2, 1]);
+    expect(gpx.segments[0][0]).toEqual({ lat: 42.6, lon: 0.6, ele: 1000, time: t });
+    expect(gpx.segments[0][1].ele).toBeNull();
+    expect(gpx.segments[1][0].ele).toBeCloseTo(1010.3, 1);
+    expect(fileName('Track 2026-12-23 10:00')).toBe('Track 2026-12-23 10-00.gpx');
   });
 });

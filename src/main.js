@@ -4,6 +4,7 @@ import L from 'leaflet';
 import { registerSW } from 'virtual:pwa-register';
 import { computeStats, formatDistance, formatDuration, parseGpx } from './gpx.js';
 import { createProfile } from './profile.js';
+import { defaultName, fileName as gpxFileName, loadRecording, saveRecording, shouldAddPoint, toGpx } from './recorder.js';
 import {
   MAX_TILES,
   clearSavedAreas,
@@ -151,6 +152,7 @@ const hoverMarker = L.circleMarker([0, 0], {
   fillOpacity: 1,
 });
 let currentProfile = [];
+let shownRecording = null;
 
 const sheet = $('track-sheet');
 const profile = createProfile($('profile'), (i) => {
@@ -191,6 +193,8 @@ function renderStats(stats) {
 function showGpx(gpx, fileName) {
   trackLayer.clearLayers();
   hoverMarker.remove();
+  shownRecording = null;
+  $('track-download').hidden = true;
 
   for (const seg of gpx.segments) {
     const latlngs = seg.map((p) => [p.lat, p.lon]);
@@ -256,12 +260,18 @@ $('gpx-input').addEventListener('change', (e) => {
 });
 
 $('track-close').addEventListener('click', () => {
+  if (shownRecording && !discardRecording()) return;
+  closeTrack();
+});
+
+function closeTrack() {
   trackLayer.clearLayers();
   hoverMarker.remove();
   currentProfile = [];
+  shownRecording = null;
   sheet.hidden = true;
   updateSheetHeight();
-});
+}
 $('sheet-toggle').addEventListener('click', () => {
   sheet.classList.toggle('collapsed');
   updateSheetHeight();
@@ -356,6 +366,239 @@ map.on('dragstart', () => {
     updateLocateBtn();
   }
 });
+
+// ---------- Track recording ----------
+
+const recBtn = $('rec-btn');
+const recBar = $('rec-bar');
+const recDlg = $('rec-dialog');
+const recLayer = L.featureGroup().addTo(map);
+let rec = loadRecording(); // {name, state, segments, elapsed, resumedAt, downloaded}
+let recWatch = null;
+let activeLines = [];
+let wakeLock = null;
+
+function addSegLines(seg) {
+  const ll = seg.map((p) => [p.lat, p.lon]);
+  return [
+    L.polyline(ll, { color: '#fff', weight: 7, opacity: 0.9, interactive: false }).addTo(recLayer),
+    L.polyline(ll, { color: '#d81b60', weight: 4, interactive: false }).addTo(recLayer),
+  ];
+}
+
+function drawRecording() {
+  recLayer.clearLayers();
+  activeLines = [];
+  if (rec?.state === 'stopped') return;
+  for (const seg of rec?.segments || []) activeLines = addSegLines(seg);
+}
+
+function elapsed() {
+  return rec.elapsed + (rec.state === 'recording' ? Date.now() - rec.resumedAt : 0);
+}
+
+function updateRecUi() {
+  const active = !!rec && rec.state !== 'stopped';
+  recBar.hidden = !active;
+  recBtn.classList.toggle('recording', active);
+  document.body.classList.toggle('is-recording', active);
+  recBtn.title = active ? 'Recording…' : 'Record track';
+  if (!active) return;
+  recBar.classList.toggle('paused', rec.state === 'paused');
+  $('rec-pause').textContent = rec.state === 'paused' ? 'Resume' : 'Pause';
+  const s = computeStats(rec.segments);
+  $('rec-info').textContent =
+    `${formatDistance(s.distance)} · ${formatDuration(elapsed())}` + (s.gain !== null ? ` · ↑${Math.round(s.gain)} m` : '');
+}
+setInterval(() => rec?.state === 'recording' && updateRecUi(), 10000);
+
+async function keepAwake(on) {
+  if (!on) {
+    wakeLock?.release();
+    wakeLock = null;
+  } else if (!wakeLock && 'wakeLock' in navigator) {
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => (wakeLock = null));
+    } catch {
+      // Not allowed (e.g. battery saver); recording still works while the app is visible.
+    }
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && rec?.state === 'recording') keepAwake(true);
+});
+
+function onFix(pos) {
+  if (rec?.state !== 'recording') return;
+  const { latitude, longitude, altitude, accuracy } = pos.coords;
+  const p = { lat: latitude, lon: longitude, ele: Number.isFinite(altitude) ? altitude : null, time: pos.timestamp };
+  const seg = rec.segments[rec.segments.length - 1];
+  if (!shouldAddPoint(seg[seg.length - 1], p, accuracy)) return;
+  seg.push(p);
+  for (const l of activeLines) l.addLatLng([p.lat, p.lon]);
+  saveRecording(rec);
+  updateRecUi();
+}
+
+function watchRec(on) {
+  if (recWatch !== null) navigator.geolocation.clearWatch(recWatch);
+  recWatch = null;
+  keepAwake(on);
+  if (!on) return;
+  recWatch = navigator.geolocation.watchPosition(
+    onFix,
+    (err) => {
+      if (err.code === 1) {
+        toast('Location permission denied: cannot record.');
+        pauseRec();
+      }
+    },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 60000 },
+  );
+  if (watchId === null) startLocating();
+}
+
+function startRec() {
+  if (!('geolocation' in navigator)) {
+    toast('Geolocation is not available on this device.');
+    return;
+  }
+  if (rec?.state === 'stopped' && !rec.downloaded && !confirm('Start a new recording? The last recorded track has not been downloaded and will be lost.'))
+    return;
+  if (shownRecording) closeTrack();
+  rec = { name: defaultName(), state: 'recording', segments: [[]], elapsed: 0, resumedAt: Date.now(), downloaded: false };
+  saveRecording(rec);
+  drawRecording();
+  watchRec(true);
+  updateRecUi();
+  toast('Recording started. Keep the app open: the screen stays on. Locking the phone or switching apps pauses GPS.', 6000);
+}
+
+function pauseRec() {
+  if (rec?.state !== 'recording') return;
+  rec.elapsed = elapsed();
+  rec.state = 'paused';
+  saveRecording(rec);
+  watchRec(false);
+  updateRecUi();
+}
+
+function resumeRec() {
+  if (rec?.state !== 'paused') return;
+  rec.state = 'recording';
+  rec.resumedAt = Date.now();
+  if (rec.segments[rec.segments.length - 1].length) {
+    rec.segments.push([]);
+    activeLines = addSegLines([]);
+  }
+  saveRecording(rec);
+  watchRec(true);
+  updateRecUi();
+}
+
+function stopRec() {
+  pauseRec();
+  rec.segments = rec.segments.filter((s) => s.length);
+  if (!rec.segments.flat().length) {
+    rec = null;
+    saveRecording(null);
+    drawRecording();
+    updateRecUi();
+    toast('No points were recorded.');
+    return;
+  }
+  rec.state = 'stopped';
+  saveRecording(rec);
+  drawRecording();
+  updateRecUi();
+  showRecording();
+  openRecDialog();
+}
+
+function showRecording() {
+  showGpx({ name: rec.name, segments: rec.segments, waypoints: [] }, rec.name);
+  shownRecording = rec;
+  $('track-download').hidden = false;
+}
+
+function openRecDialog() {
+  const s = computeStats(rec.segments);
+  $('rec-summary').textContent =
+    `${formatDistance(s.distance)} · ${formatDuration(rec.elapsed)}` +
+    (s.gain !== null ? ` · ↑${Math.round(s.gain)} m ↓${Math.round(s.loss)} m` : '') +
+    ` · ${rec.segments.flat().length} points`;
+  $('rec-name').value = rec.name;
+  recDlg.showModal();
+}
+
+function recFile() {
+  rec.name = $('rec-name').value.trim() || rec.name;
+  $('track-name').textContent = rec.name;
+  return new File([toGpx(rec)], gpxFileName(rec.name), { type: 'application/gpx+xml' });
+}
+
+function markDownloaded() {
+  rec.downloaded = true;
+  saveRecording(rec);
+  recDlg.close();
+}
+
+/** Returns true if the stopped recording was discarded. */
+function discardRecording() {
+  if (!rec.downloaded && !confirm('Discard this recorded track? It has not been downloaded.')) return false;
+  rec = null;
+  saveRecording(null);
+  return true;
+}
+
+recBtn.addEventListener('click', () => {
+  if (rec && rec.state !== 'stopped') {
+    if (lastPos) map.setView(lastPos, Math.max(map.getZoom(), 15));
+    toast('Recording in progress. Use Pause / Stop at the top.');
+  } else startRec();
+});
+$('rec-pause').addEventListener('click', () => (rec?.state === 'paused' ? resumeRec() : pauseRec()));
+$('rec-stop').addEventListener('click', () => {
+  if (confirm('Stop recording?')) stopRec();
+});
+$('track-download').addEventListener('click', () => shownRecording && openRecDialog());
+$('rec-download').addEventListener('click', () => {
+  const file = recFile();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  markDownloaded();
+  toast(`Saved ${file.name} to Downloads.`);
+});
+$('rec-share').hidden = !navigator.canShare?.({ files: [new File([''], 'a.gpx', { type: 'application/gpx+xml' })] });
+$('rec-share').addEventListener('click', async () => {
+  try {
+    await navigator.share({ files: [recFile()], title: rec.name });
+    markDownloaded();
+  } catch (err) {
+    if (err.name !== 'AbortError') toast(`Share failed: ${err.message}`);
+  }
+});
+$('rec-discard').addEventListener('click', () => {
+  if (!discardRecording()) return;
+  recDlg.close();
+  closeTrack();
+});
+
+// After a reload or crash, keep the recorded points but wait for the user to resume.
+if (rec?.state === 'recording') {
+  const lastTime = rec.segments.flat().at(-1)?.time;
+  rec.elapsed += lastTime && lastTime > rec.resumedAt ? lastTime - rec.resumedAt : 0;
+  rec.state = 'paused';
+  saveRecording(rec);
+  toast('Recording restored and paused. Tap Resume to continue.', 6000);
+}
+if (rec?.state === 'stopped') showRecording();
+drawRecording();
+updateRecUi();
 
 // ---------- Offline areas ----------
 
