@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest';
+import { computeStats, elevationGainLoss, haversine, parseGpx } from '../src/gpx.js';
+import { countTiles, tileKey, tilesForBounds } from '../src/tiles.js';
+import { zoomRange } from '../src/offline.js';
+
+const GPX = `<?xml version="1.0"?>
+<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+  <wpt lat="42.65" lon="0.65"><ele>2500</ele><name>Summit</name></wpt>
+  <trk><name>Test hike</name>
+    <trkseg>
+      <trkpt lat="42.6000" lon="0.6000"><ele>1000</ele><time>2026-07-01T08:00:00Z</time></trkpt>
+      <trkpt lat="42.6010" lon="0.6000"><ele>1003</ele><time>2026-07-01T08:01:00Z</time></trkpt>
+      <trkpt lat="42.6020" lon="0.6000"><ele>1050</ele><time>2026-07-01T08:02:00Z</time></trkpt>
+    </trkseg>
+    <trkseg>
+      <trkpt lat="42.7000" lon="0.6000"><ele>1100</ele><time>2026-07-01T09:00:00Z</time></trkpt>
+      <trkpt lat="42.7010" lon="0.6000"><ele>1080</ele><time>2026-07-01T09:30:00Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>`;
+
+describe('parseGpx', () => {
+  it('reads track segments, waypoints and name', () => {
+    const gpx = parseGpx(GPX);
+    expect(gpx.name).toBe('Test hike');
+    expect(gpx.segments).toHaveLength(2);
+    expect(gpx.segments[0][2]).toMatchObject({ lat: 42.602, lon: 0.6, ele: 1050 });
+    expect(gpx.waypoints).toEqual([expect.objectContaining({ name: 'Summit', ele: 2500 })]);
+  });
+
+  it('falls back to routes when there are no tracks', () => {
+    const gpx = parseGpx(
+      `<gpx><rte><name>R</name><rtept lat="1" lon="2"/><rtept lat="1.1" lon="2"/></rte></gpx>`,
+    );
+    expect(gpx.name).toBe('R');
+    expect(gpx.segments[0]).toHaveLength(2);
+    expect(gpx.segments[0][0].ele).toBeNull();
+  });
+
+  it('rejects non-GPX input', () => {
+    expect(() => parseGpx('not xml')).toThrow();
+    expect(() => parseGpx('<kml></kml>')).toThrow(/GPX/);
+    expect(() => parseGpx('<gpx></gpx>')).toThrow(/No track/);
+  });
+});
+
+describe('computeStats', () => {
+  it('sums distance within segments only and ignores noise in elevation', () => {
+    const s = computeStats(parseGpx(GPX).segments);
+    const seg1 = haversine({ lat: 42.6, lon: 0.6 }, { lat: 42.602, lon: 0.6 });
+    const seg2 = haversine({ lat: 42.7, lon: 0.6 }, { lat: 42.701, lon: 0.6 });
+    expect(s.distance).toBeCloseTo(seg1 + seg2, 3);
+    expect(s.gain).toBe(50);
+    expect(s.loss).toBe(20);
+    expect(s.minEle).toBe(1000);
+    expect(s.maxEle).toBe(1100);
+    expect(s.duration).toBe(90 * 60 * 1000);
+    // The 30-min gap in the second segment is a pause, not moving time.
+    expect(s.movingTime).toBe(2 * 60 * 1000);
+    expect(s.profile).toHaveLength(5);
+  });
+
+  it('reports null elevation and time stats when the data is missing', () => {
+    const s = computeStats([[{ lat: 0, lon: 0, ele: null, time: null }, { lat: 0, lon: 0.01, ele: null, time: null }]]);
+    expect(s.gain).toBeNull();
+    expect(s.duration).toBeNull();
+    expect(s.distance).toBeGreaterThan(1000);
+  });
+});
+
+describe('elevationGainLoss', () => {
+  it('applies a hysteresis threshold', () => {
+    expect(elevationGainLoss([100, 102, 99, 103, 101, 110, 104])).toEqual({ gain: 10, loss: 6 });
+  });
+});
+
+describe('tiles', () => {
+  const bounds = { north: 42.7, south: 42.6, east: 0.7, west: 0.6 };
+
+  it('counts the same tiles it lists', () => {
+    expect(tilesForBounds(bounds, 12, 15)).toHaveLength(countTiles(bounds, 12, 15));
+  });
+
+  it('normalizes subdomains in cache keys', () => {
+    expect(tileKey('https://b.tile.opentopomap.org/1/2/3.png')).toBe('https://tile.opentopomap.org/1/2/3.png');
+  });
+
+  it('limits the saved zoom range to the layer max zoom', () => {
+    expect(zoomRange(12)).toEqual({ minZ: 12, maxZ: 15 });
+    expect(zoomRange(16.4)).toEqual({ minZ: 16, maxZ: 17 });
+    expect(zoomRange(18)).toEqual({ minZ: 17, maxZ: 17 });
+  });
+});
