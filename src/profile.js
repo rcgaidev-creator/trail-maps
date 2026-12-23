@@ -92,7 +92,6 @@ export function createProfile(canvas, onSelect) {
       ctx.moveTo(sx, PAD.top);
       ctx.lineTo(sx, PAD.top + h);
       ctx.stroke();
-      const label = `${s.ele !== null ? `${Math.round(s.ele)} m · ` : ''}${formatDistance(s.dist)}`;
       if (s.ele !== null) {
         ctx.fillStyle = '#222';
         ctx.beginPath();
@@ -100,14 +99,25 @@ export function createProfile(canvas, onSelect) {
         ctx.fill();
       }
       ctx.font = 'bold 12px system-ui, sans-serif';
-      const tw = ctx.measureText(label).width;
-      const lx = Math.min(Math.max(sx - tw / 2, PAD.left), width - PAD.right - tw);
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
-      ctx.fillRect(lx - 3, PAD.top, tw + 6, 16);
-      ctx.fillStyle = '#222';
-      ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(label, lx, PAD.top + 2);
+      const GAP = 6;
+      const tag = (text, lx) => {
+        const tw = ctx.measureText(text).width;
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+        ctx.fillRect(lx - 3, PAD.top, tw + 6, 16);
+        ctx.fillStyle = '#222';
+        ctx.textAlign = 'left';
+        ctx.fillText(text, lx, PAD.top + 2);
+      };
+      // Distance to the left of the cursor line, elevation to the right (kept inside the chart).
+      const distText = formatDistance(s.dist);
+      const distW = ctx.measureText(distText).width;
+      tag(distText, Math.max(sx - GAP - distW, PAD.left));
+      if (s.ele !== null) {
+        const eleText = `${Math.round(s.ele)} m`;
+        const eleW = ctx.measureText(eleText).width;
+        tag(eleText, Math.min(sx + GAP, width - PAD.right - eleW));
+      }
     }
   }
 
