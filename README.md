@@ -18,10 +18,18 @@ Mountain trail map that runs on your phone straight from a link. You don't need 
 
 ## Install on your phone
 
-1. Open the live link.
+**Install link:** https://rcgaidev-creator.github.io/trail-maps/?install
+
+On a PC, scan this QR code with your phone instead:
+
+<img src="public/install-qr.svg" alt="QR code for the install link" width="180" />
+
+1. Open the install link.
+   - **Android (Chrome):** tap **Install app**. If no button appears, open the Chrome menu (⋮) and tap **Install app** / **Add to Home screen**.
    - **iPhone:** use Safari, tap **Share**, then **Add to Home Screen**.
-   - **Android:** use Chrome, then tap **Install** (or menu, then **Add to Home screen**).
 2. Open it from the home screen icon. It runs full screen like an app.
+
+Browsers always need one tap to confirm an install; no link can install silently.
 
 iOS may delete a web app's stored data if you don't open it for a few weeks. Re-save offline areas before a trip.
 

@@ -433,11 +433,48 @@ function showHint(text, withButton) {
   $('install-hint').hidden = false;
 }
 
-if (isIOS) showHint('Install: tap Share, then "Add to Home Screen".', false);
+// Install page: opened with a link ending in ?install
+const installPage = new URLSearchParams(location.search).has('install');
+const IOS_TEXT = 'On iPhone: tap Share, then "Add to Home Screen".';
+const ANDROID_TEXT = 'If no install button appears, open the Chrome menu (⋮) and tap "Install app" or "Add to Home screen".';
+
+function setInstallPage(text, withButton) {
+  $('install-page-text').textContent = text;
+  $('install-page-btn').hidden = !withButton;
+}
+
+function closeInstallPage() {
+  $('install-page').hidden = true;
+  history.replaceState(null, '', location.pathname);
+}
+
+if (installPage) {
+  $('install-page').hidden = false;
+  if (isStandalone) setInstallPage('Trail Maps is already installed.', false);
+  else setInstallPage(isIOS ? IOS_TEXT : 'Preparing install…', false);
+  // Chrome may not offer the install prompt (e.g. already installed, or not Chrome).
+  if (!isIOS && !isStandalone) setTimeout(() => !deferredPrompt && setInstallPage(ANDROID_TEXT, false), 4000);
+}
+$('install-page-skip').addEventListener('click', closeInstallPage);
+$('install-page-btn').addEventListener('click', async () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  const { outcome } = await deferredPrompt.userChoice;
+  deferredPrompt = null;
+  if (outcome === 'accepted') setInstallPage('Installing… you can open Trail Maps from your home screen.', false);
+  else setInstallPage(ANDROID_TEXT, false);
+});
+window.addEventListener('appinstalled', () => {
+  $('install-hint').hidden = true;
+  if (installPage) setInstallPage('Installed! Open Trail Maps from your home screen.', false);
+});
+
+if (isIOS && !installPage) showHint('Install: tap Share, then "Add to Home Screen".', false);
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   deferredPrompt = e;
-  showHint('Install Trail Maps on this device.', true);
+  if (installPage) setInstallPage('Tap to add Trail Maps to your home screen.', true);
+  else showHint('Install Trail Maps on this device.', true);
 });
 $('install-btn').addEventListener('click', async () => {
   $('install-hint').hidden = true;

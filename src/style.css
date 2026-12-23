@@ -265,6 +265,49 @@ button {
   font-weight: 600;
 }
 
+.install-page {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+}
+
+.install-page h1 {
+  margin: 8px 0 0;
+}
+
+.install-page img {
+  border-radius: 20px;
+}
+
+#install-page-btn {
+  border: none;
+  border-radius: 12px;
+  padding: 14px 32px;
+  font-size: 18px;
+  font-weight: 600;
+  background: var(--green);
+  color: #fff;
+  cursor: pointer;
+  margin-top: 12px;
+}
+
+.link-btn {
+  border: none;
+  background: none;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+  margin-top: 12px;
+}
+
 [hidden] {
   display: none !important;
 }
